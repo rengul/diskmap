@@ -1360,8 +1360,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
                                                      countStyle:NSByteCountFormatterCountStyleFile];
     self.mapView.centerSubtitle = bytes;
     self.sidebarTitle.stringValue = displayName;
-    self.sidebarSize.stringValue = [NSString stringWithFormat:@"%@  ·  %lu items", bytes,
-                                    (unsigned long)self.items.count];
+    self.sidebarSize.stringValue = bytes;
     NSMutableArray<NSDictionary *> *crumbs = [self.history mutableCopy];
     [crumbs addObject:node];
     self.breadcrumb.nodes = crumbs;
@@ -1385,8 +1384,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     NSString *bytes = [NSByteCountFormatter stringFromByteCount:
         [node[@"physicalBytes"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile];
     self.sidebarTitle.stringValue = displayName;
-    self.sidebarSize.stringValue = [NSString stringWithFormat:@"%@  ·  %lu items", bytes,
-                                    (unsigned long)self.listedItems.count];
+    self.sidebarSize.stringValue = bytes;
 }
 
 - (void)hoverMapItem:(DiskMapView *)sender {
