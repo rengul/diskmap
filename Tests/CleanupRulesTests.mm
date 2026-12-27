@@ -23,6 +23,18 @@ int main() { @autoreleasepool {
     check(shouldShowCandidate(@"restricted", 0, YES, kCleanupMinimumBytes), @"incomplete measurement remains visible");
     check(!shouldShowCandidate(@"download.dmg", kLargeDownloadMinimumBytes - 1, NO, kLargeDownloadMinimumBytes), @"download below 25 MiB excluded");
     check(shouldShowCandidate(@"download.dmg", kLargeDownloadMinimumBytes, NO, kLargeDownloadMinimumBytes), @"download 25 MiB boundary included");
+    NSArray *summaryItems = @[
+        @{@"path":@"/user/cache", @"category":L(@"App caches", @"Cache applicazioni"), @"bytes":@100, @"risk":@"safe"},
+        @{@"path":@"/user/project", @"category":L(@"Project artifacts", @"File di progetto"), @"bytes":@250, @"risk":@"review"},
+        @{@"path":@"/user/kept/data", @"category":L(@"App caches", @"Cache applicazioni"), @"bytes":@400, @"risk":@"safe"},
+        @{@"path":@"/user/partial", @"category":L(@"App caches", @"Cache applicazioni"), @"bytes":@10, @"risk":@"safe", @"incomplete":@YES}
+    ];
+    NSDictionary *summary = CleanupOverviewSnapshot(summaryItems, [NSSet setWithObject:@"/user/kept"], @[@{@"bytes":@75}], YES, NO);
+    check([summary[@"safe"] unsignedLongLongValue] == 100 && [summary[@"review"] unsignedLongLongValue] == 260, @"overview classifies safe and incomplete items");
+    check([summary[@"protected"] unsignedLongLongValue] == 400 && [summary[@"history"] unsignedLongLongValue] == 75, @"overview separates protected and trash history");
+    NSDictionary *summaryCategories = summary[@"categories"];
+    check([summaryCategories[@"cache"][@"bytes"] unsignedLongLongValue] == 110 && [summaryCategories[@"cache"][@"count"] unsignedIntegerValue] == 2, @"overview excludes protected from category totals");
+    check([summaryCategories[@"project"][@"bytes"] unsignedLongLongValue] == 250, @"overview project breakdown");
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     check([fm createDirectoryAtPath:[root stringByAppendingPathComponent:@"nested"] withIntermediateDirectories:YES attributes:nil error:nil], @"create fixture");

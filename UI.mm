@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import "UpdateController.h"
 #import "CleanController.h"
+#import "OverviewView.h"
 #include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
@@ -22,7 +23,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 
 @interface DiskMapSidebarButton : NSButton
 @property(copy) NSString *symbolName;
-@property(assign) BOOL active;
+@property(nonatomic, assign) BOOL active;
 @end
 
 @implementation DiskMapSidebarButton
@@ -623,6 +624,8 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 @property(strong) UpdateController *updateController;
 @property(strong) CleanController *cleanController;
 @property(strong) NSView *mapPage;
+@property(strong) NSScrollView *overviewPage;
+@property(strong) OverviewView *overviewView;
 @property(strong) NSView *cleanPage;
 @property(strong) NSArray<NSButton *> *navigationButtons;
 @property NSInteger selectedSection;
@@ -641,6 +644,8 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 @property(strong) ColorProgressView *progress;
 @property(strong) NSTextField *progressCaption;
 @property(strong) NSTask *scanTask;
+@property(copy) NSString *diskScanState;
+@property(copy) NSString *diskScanPath;
 @property(strong) DiskMapView *mapView;
 @property(strong) DockProgressView *dockProgressView;
 @property(strong) NSTableView *table;
@@ -909,40 +914,14 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 - (void)expandResultAreaAnimated:(BOOL)animated {
     if (self.resultAreaExpanded) return;
     self.resultAreaExpanded = YES;
-    NSRect currentFrame = self.window.frame;
-    NSRect requestedContent = NSMakeRect(0, 0, NSWidth(self.window.contentView.bounds),
-                                         self.expandedContentHeight);
-    NSRect targetFrame = [self.window frameRectForContentRect:requestedContent];
-    targetFrame.origin.x = currentFrame.origin.x;
-    targetFrame.origin.y = NSMaxY(currentFrame) - NSHeight(targetFrame);
-    NSScreen *screen = self.window.screen ?: NSScreen.mainScreen;
-    NSRect visible = screen.visibleFrame;
-    if (NSMinY(targetFrame) < NSMinY(visible)) targetFrame.origin.y = NSMinY(visible);
-    if (NSMaxY(targetFrame) > NSMaxY(visible)) targetFrame.origin.y = NSMaxY(visible) - NSHeight(targetFrame);
-
-    void (^revealResults)(void) = ^{
-        [NSLayoutConstraint activateConstraints:self.expandedResultConstraints];
-        for (NSView *view in self.resultViews) {
-            view.hidden = NO;
-            view.alphaValue = 0;
-        }
-        [self.window.contentView layoutSubtreeIfNeeded];
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = animated ? 0.18 : 0;
-            for (NSView *view in self.resultViews) view.animator.alphaValue = 1;
-        } completionHandler:nil];
-        self.window.minSize = NSMakeSize(850, 500);
-    };
-
-    if (!animated) {
-        [self.window setFrame:targetFrame display:YES];
-        revealResults();
-        return;
-    }
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration = 0.42;
-        [self.window.animator setFrame:targetFrame display:YES];
-    } completionHandler:revealResults];
+    // The main window already has its full size. Revealing a background scan
+    // must not resize or move the user's window.
+    [NSLayoutConstraint activateConstraints:self.expandedResultConstraints];
+    for (NSView *view in self.resultViews) { view.hidden = NO; view.alphaValue = animated ? 0 : 1; }
+    [self.window.contentView layoutSubtreeIfNeeded];
+    if (animated) [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0.18; for (NSView *view in self.resultViews) view.animator.alphaValue = 1;
+    } completionHandler:nil];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -955,11 +934,9 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     self.forwardHistory = [NSMutableArray array];
     self.missingPaths = [NSMutableSet set];
     NSRect visibleFrame = NSScreen.mainScreen.visibleFrame;
-    CGFloat initialWidth = MIN(1080.0, floor(NSWidth(visibleFrame) * 0.90));
-    CGFloat initialHeight = MIN(680.0, floor(NSHeight(visibleFrame) * 0.85));
+    CGFloat initialWidth = MIN(NSWidth(visibleFrame), MAX(850.0, MIN(1080.0, floor(NSWidth(visibleFrame) * 0.90))));
+    CGFloat initialHeight = MIN(NSHeight(visibleFrame), MAX(500.0, MIN(680.0, floor(NSHeight(visibleFrame) * 0.85))));
     CGFloat compactHeight = initialHeight;
-    initialWidth = MAX(850.0, initialWidth);
-    initialHeight = MAX(440.0, initialHeight);
     self.expandedContentHeight = initialHeight;
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, initialWidth, compactHeight)
                                               styleMask:NSWindowStyleMaskTitled |
@@ -974,7 +951,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     self.window.movableByWindowBackground = YES;
     self.window.restorable = NO;
     self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    self.window.minSize = NSMakeSize(850, 500);
+    self.window.minSize = NSMakeSize(MIN(850, NSWidth(visibleFrame)), MIN(500, NSHeight(visibleFrame)));
     self.window.maxSize = visibleFrame.size;
     [self.window center];
 
@@ -986,11 +963,17 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     NSView *content = [NSView new]; self.mapPage = content; content.translatesAutoresizingMaskIntoConstraints = NO; [root addSubview:content];
     self.cleanController = [CleanController new]; self.cleanPage = [self.cleanController embeddedView]; self.cleanPage.translatesAutoresizingMaskIntoConstraints = NO;
     self.cleanPage.wantsLayer = YES; self.cleanPage.layer.backgroundColor = [NSColor colorWithRed:0.105 green:0.115 blue:0.135 alpha:1].CGColor;
-    [root addSubview:self.cleanPage]; self.cleanPage.hidden = YES;
+    [root addSubview:self.cleanPage]; self.cleanPage.hidden = YES; content.hidden = YES;
+    self.overviewPage = [OverviewScrollView new]; self.overviewPage.translatesAutoresizingMaskIntoConstraints = NO; self.overviewPage.hasVerticalScroller = YES; self.overviewPage.drawsBackground = NO; self.overviewPage.borderType = NSNoBorder;
+    self.overviewView = [[OverviewView alloc] initWithFrame:NSMakeRect(0,0,initialWidth-180,675)]; self.overviewView.autoresizingMask = NSViewNotSizable; self.overviewView.actionTarget = self;
+    self.overviewPage.documentView = self.overviewView; [root addSubview:self.overviewPage];
+    __weak AppDelegate *weakOverviewOwner = self;
+    self.cleanController.overviewDidChange = ^(NSDictionary *snapshot) { (void)snapshot; [weakOverviewOwner refreshOverviewSnapshot]; };
+    [self refreshOverviewSnapshot];
     BOOL italian = [[NSLocale preferredLanguages].firstObject hasPrefix:@"it"];
     NSTextField *brand = [NSTextField labelWithString:@"Disk Map"]; brand.font = [NSFont systemFontOfSize:20 weight:NSFontWeightBold]; brand.translatesAutoresizingMaskIntoConstraints = NO; [navigation addSubview:brand];
-    NSArray *titles = italian ? @[@"Mappa disco", @"Pulizia", @"Flutter / FVM", @"Protetti"] : @[@"Disk map", @"Cleanup", @"Flutter / FVM", @"Protected"];
-    NSArray *symbols = @[@"chart.pie", @"sparkles", @"chevron.left.forwardslash.chevron.right", @"shield.lefthalf.filled"];
+    NSArray *titles = italian ? @[@"Riepilogo", @"Pulizia", @"Flutter / FVM", @"Protetti", @"Mappa disco"] : @[@"Overview", @"Cleanup", @"Flutter / FVM", @"Protected", @"Disk map"];
+    NSArray *symbols = @[@"gauge.with.dots.needle.67percent", @"sparkles", @"chevron.left.forwardslash.chevron.right", @"shield.lefthalf.filled", @"chart.pie"];
     NSMutableArray *navButtons = [NSMutableArray array]; NSButton *previous = nil;
     for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
         DiskMapSidebarButton *button = [DiskMapSidebarButton new]; button.title = titles[i]; button.symbolName = symbols[i]; button.target = self; button.action = @selector(selectSection:); button.tag = i; button.bordered = NO; button.translatesAutoresizingMaskIntoConstraints = NO; [navigation addSubview:button]; [navButtons addObject:button];
@@ -1001,6 +984,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
         [navigation.leadingAnchor constraintEqualToAnchor:root.leadingAnchor], [navigation.topAnchor constraintEqualToAnchor:root.topAnchor], [navigation.bottomAnchor constraintEqualToAnchor:root.bottomAnchor], [navigation.widthAnchor constraintEqualToConstant:180],
         [brand.leadingAnchor constraintEqualToAnchor:navigation.leadingAnchor constant:18], [brand.topAnchor constraintEqualToAnchor:navigation.topAnchor constant:56],
         [content.leadingAnchor constraintEqualToAnchor:navigation.trailingAnchor], [content.trailingAnchor constraintEqualToAnchor:root.trailingAnchor], [content.topAnchor constraintEqualToAnchor:root.topAnchor], [content.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [self.overviewPage.leadingAnchor constraintEqualToAnchor:content.leadingAnchor], [self.overviewPage.trailingAnchor constraintEqualToAnchor:content.trailingAnchor], [self.overviewPage.topAnchor constraintEqualToAnchor:content.topAnchor constant:28], [self.overviewPage.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
         [self.cleanPage.leadingAnchor constraintEqualToAnchor:content.leadingAnchor], [self.cleanPage.trailingAnchor constraintEqualToAnchor:content.trailingAnchor], [self.cleanPage.topAnchor constraintEqualToAnchor:content.topAnchor constant:28], [self.cleanPage.bottomAnchor constraintEqualToAnchor:content.bottomAnchor]
     ]];
     ((DiskMapSidebarButton *)self.navigationButtons.firstObject).active = YES;
@@ -1287,9 +1271,26 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 
 - (void)selectSection:(NSButton *)sender { [self selectSection:sender startScan:YES]; }
 - (void)selectSection:(NSButton *)sender startScan:(BOOL)startScan {
-    NSInteger section = sender.tag; self.selectedSection = section; self.mapPage.hidden = section != 0; self.cleanPage.hidden = section == 0;
+    NSInteger section = sender.tag; self.selectedSection = section; self.mapPage.hidden = section != 4; self.overviewPage.hidden = section != 0; self.cleanPage.hidden = section == 0 || section == 4;
     for (DiskMapSidebarButton *button in self.navigationButtons) button.active = button == sender;
-    if (section != 0) [self.cleanController showSection:section == 2 ? 1 : (section == 3 ? 3 : 0) startScan:startScan];
+    if (section == 0) { [self.overviewView refreshVolume]; [self refreshOverviewSnapshot]; }
+    else if (section != 4) [self.cleanController showSection:section == 2 ? 1 : (section == 3 ? 3 : 0) startScan:startScan];
+}
+- (void)showDiskMap:(id)sender { (void)sender; [self selectSection:self.navigationButtons[4]]; }
+- (NSDictionary *)combinedOverviewSnapshot {
+    NSMutableDictionary *snapshot = [[self.cleanController overviewSnapshot] mutableCopy] ?: [NSMutableDictionary dictionary];
+    BOOL cleanupBusy = [snapshot[@"busy"] boolValue]; BOOL mapBusy = self.scanTask != nil;
+    snapshot[@"cleanupBusy"] = @(cleanupBusy); snapshot[@"mapBusy"] = @(mapBusy); snapshot[@"busy"] = @(cleanupBusy || mapBusy);
+    snapshot[@"mapState"] = self.diskScanState ?: @"notStarted";
+    snapshot[@"mapPath"] = self.diskScanPath ?: self.selectedPath ?: @"/";
+    return snapshot;
+}
+- (void)refreshOverviewSnapshot { self.overviewView.snapshot = [self combinedOverviewSnapshot]; }
+- (void)startOverviewScan:(id)sender {
+    (void)sender; if ([[self combinedOverviewSnapshot][@"busy"] boolValue]) return;
+    [self startDiskMapScanRevealing:NO];
+    [self.cleanController scan:nil];
+    [self refreshOverviewSnapshot];
 }
 - (void)cleanupMenuAction:(NSMenuItem *)sender {
     // Keep the current category and search selection when already in Cleanup.
@@ -1305,14 +1306,22 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 
 - (void)chooseFolder:(id)sender {
     (void)sender;
+    if (self.scanTask) {
+        NSAlert *alert = [NSAlert new]; BOOL italian = [[NSLocale preferredLanguages].firstObject hasPrefix:@"it"];
+        alert.messageText = italian ? @"Scansione della mappa in corso" : @"Disk map scan in progress";
+        alert.informativeText = italian ? @"Attendi il completamento o annulla la scansione dalla mappa prima di scegliere un'altra cartella." : @"Wait for the scan or cancel it from the map before choosing another folder.";
+        [alert beginSheetModalForWindow:self.window completionHandler:nil]; return;
+    }
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.canChooseDirectories = YES;
     panel.canChooseFiles = NO;
     panel.allowsMultipleSelection = NO;
     if ([panel runModal] == NSModalResponseOK) {
+        [self showDiskMap:nil];
         [self.volumeRefreshTimer invalidate];
         self.volumeRefreshTimer = nil;
         self.selectedPath = panel.URL.path;
+        self.diskScanState = @"notStarted"; self.diskScanPath = [self.selectedPath copy]; [self refreshOverviewSnapshot];
         self.pathLabel.stringValue = panel.URL.lastPathComponent.length
             ? panel.URL.lastPathComponent : self.selectedPath;
         self.sourceSubtitle.stringValue = self.selectedPath;
@@ -1642,9 +1651,10 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     [NSApp.dockTile display];
 }
 
-- (void)scan:(id)sender {
-    (void)sender;
-    if (!self.selectedPath) return;
+- (void)scan:(id)sender { (void)sender; [self startDiskMapScanRevealing:YES]; }
+- (void)startDiskMapScanRevealing:(BOOL)reveal {
+    if (!self.selectedPath || self.scanTask) return;
+    if (reveal && self.selectedSection != 4) [self showDiskMap:nil];
     [self.volumeRefreshTimer invalidate];
     self.volumeRefreshTimer = nil;
     self.scanButton.enabled = NO;
@@ -1666,6 +1676,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     NSString *tool = [[NSBundle mainBundle] pathForResource:@"ddscan" ofType:nil];
     NSTask *task = [[NSTask alloc] init];
     self.scanTask = task;
+    self.diskScanState = @"scanning"; self.diskScanPath = [self.selectedPath copy]; [self refreshOverviewSnapshot];
     task.executableURL = [NSURL fileURLWithPath:tool];
     task.arguments = @[@"--threads", @"8", @"--tree", @"--progress",
                        @"--volume-summary", self.selectedPath];
@@ -1752,6 +1763,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
                 }
                 if (!detail.length) detail = [NSString stringWithFormat:@"Scanner exited with status %d%@.",
                     finished.terminationStatus, finished.terminationReason == NSTaskTerminationReasonUncaughtSignal ? @" (signal)" : @""];
+                self.diskScanState = @"failed"; [self refreshOverviewSnapshot];
                 self.sourceSubtitle.stringValue = @"Scan failed";
                 self.statusLabel.stringValue = detail;
                 self.scanStatsLabel.stringValue = @"Scan failed";
@@ -1763,6 +1775,9 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
                 [alert beginSheetModalForWindow:self.window completionHandler:nil];
                 return;
             }
+            NSInteger restrictedCount = [json[@"restrictedDirectoryCount"] integerValue];
+            self.diskScanState = (finished.terminationStatus != 0 || [json[@"cancelled"] boolValue] || restrictedCount > 0) ? @"partial" : @"complete";
+            [self refreshOverviewSnapshot];
             self.rootNode = json[@"tree"];
             [self showVolumeSummary:json[@"volumeSummary"]];
             [self.history removeAllObjects];
@@ -1801,6 +1816,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
         self.scanButton.hidden = NO;
         self.cancelButton.hidden = YES;
         self.scanTask = nil;
+        self.diskScanState = @"failed"; [self refreshOverviewSnapshot];
         [self hideDockProgress];
         [self refreshVolumeIndicatorForPath:self.selectedPath];
         self.scanStatsLabel.stringValue = @"0 files   •   0 folders   •   scan failed";

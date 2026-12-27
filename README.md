@@ -207,3 +207,11 @@ it is a heuristic and may miss background processes or later changes. A safe
 label is not a guarantee that a cache contains nothing valuable. Items start
 unselected; **Select all safe** selects eligible items in every category, including those hidden by filters, replacing the previous selection, followed by the
 usual confirmation before moving them to Trash.
+
+### Overview
+
+The app opens on **Overview**, which shows a donut chart of used and free
+startup-volume capacity and cleanup estimates from the existing cleanup scanner. Choose **Start Scan** to run both the cleanup analysis and the existing disk map scanner. The map uses the disk or folder currently selected in the Disk Map section. The overview reports each scan separately; no items are removed automatically. Protected items are
+excluded from the category totals. The Trash figure sums the last 200 recorded
+moves and is not a measurement of disk space actually freed. Select **Disk
+map** in the sidebar for the original radial graph and disk scanner.

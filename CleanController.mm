@@ -58,6 +58,30 @@ static NSView *CleanupBadge(NSString *text, NSColor *color, CGFloat x, CGFloat y
 @property BOOL didScan;
 @end
 
+static BOOL CleanupPathIsKept(NSString *path, NSSet<NSString *> *keptPaths) {
+    for (NSString *kept in keptPaths) if ([path isEqualToString:kept] || [path hasPrefix:[kept stringByAppendingString:@"/"]] || [kept hasPrefix:[path stringByAppendingString:@"/"]]) return YES;
+    return NO;
+}
+static NSDictionary *CleanupOverviewSnapshot(NSArray<NSDictionary *> *items, NSSet<NSString *> *keptPaths, NSArray<NSDictionary *> *history, BOOL scanned, BOOL busy) {
+    unsigned long long safe = 0, review = 0, protectedBytes = 0, moved = 0;
+    NSMutableDictionary *categories = [NSMutableDictionary dictionary];
+    for (NSDictionary *item in items) {
+        unsigned long long bytes = [item[@"bytes"] unsignedLongLongValue]; NSString *path = item[@"path"] ?: @"";
+        if (CleanupPathIsKept(path, keptPaths)) { protectedBytes += bytes; continue; }
+        if ([item[@"risk"] isEqualToString:@"safe"] && ![item[@"incomplete"] boolValue]) safe += bytes; else review += bytes;
+        NSString *category = item[@"category"] ?: @""; NSString *key = @"other";
+        if ([category isEqualToString:L(@"App caches", @"Cache applicazioni")] || [category isEqualToString:L(@"Logs", @"Log")]) key = @"cache";
+        else if ([category isEqualToString:L(@"Developer artifacts", @"File di sviluppo")] || [category isEqualToString:L(@"Archives — review", @"Archivi — da verificare")]) key = @"dev";
+        else if ([category isEqualToString:L(@"Project artifacts", @"File di progetto")]) key = @"project";
+        else if ([item[@"fvm"] boolValue]) key = @"flutter";
+        else if ([category isEqualToString:L(@"Virtual machines — review", @"Macchine virtuali — verifica")] || [category isEqualToString:L(@"Simulators — review", @"Simulatori — verifica")]) key = @"vm";
+        else if ([category isEqualToString:L(@"Downloads", @"Download")]) key = @"downloads";
+        NSDictionary *old = categories[key] ?: @{}; categories[key] = @{@"bytes":@([old[@"bytes"] unsignedLongLongValue] + bytes), @"count":@([old[@"count"] unsignedIntegerValue] + 1)};
+    }
+    for (NSDictionary *entry in history) moved += [entry[@"bytes"] unsignedLongLongValue];
+    return @{@"safe":@(safe), @"review":@(review), @"protected":@(protectedBytes), @"history":@(moved), @"categories":categories, @"scanned":@(scanned), @"busy":@(busy)};
+}
+
 @implementation CleanController
 - (instancetype)init {
     self = [super initWithWindow:[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,850,500) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO]];
@@ -242,7 +266,7 @@ static void findProjectArtifacts(NSString *root, void (^add)(NSDictionary *), BO
 }
 - (void)scan:(id)sender {
     (void)sender; if (self.busy) return; self.didScan = YES; self.busy = YES; self.scanButton.enabled = NO; self.trashButton.enabled = NO; self.selectSafeButton.enabled = NO; self.globalButton.enabled = NO; self.installButton.enabled = NO; self.emptyLabel.hidden = YES;
-    self.status.stringValue = L(@"Scanning local candidates…", @"Analisi degli elementi locali…");
+    self.status.stringValue = L(@"Scanning local candidates…", @"Analisi degli elementi locali…"); [self publishOverview];
     NSMutableArray *runningNames = [NSMutableArray array];
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) { if (app.localizedName.length) [runningNames addObject:app.localizedName.lowercaseString]; if (app.bundleIdentifier.length) [runningNames addObject:app.bundleIdentifier.lowercaseString]; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -425,7 +449,7 @@ static void findProjectArtifacts(NSString *root, void (^add)(NSDictionary *), BO
     [panel beginSheetModalForWindow:self.table.window completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK) return;
         NSString *root = panel.URL.path; self.didScan = YES; self.busy = YES; self.scanButton.enabled = NO; self.trashButton.enabled = NO; self.selectSafeButton.enabled = NO; self.globalButton.enabled = NO; self.installButton.enabled = NO;
-        self.status.stringValue = L(@"Scanning projects…", @"Analisi dei progetti…");
+        self.status.stringValue = L(@"Scanning projects…", @"Analisi dei progetti…"); [self publishOverview];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSMutableArray *found = [NSMutableArray array]; BOOL incomplete = NO;
             findProjectArtifacts(root, ^(NSDictionary *item) { [found addObject:item]; }, &incomplete);
@@ -438,10 +462,9 @@ static void findProjectArtifacts(NSString *root, void (^add)(NSDictionary *), BO
         });
     }];
 }
-- (BOOL)isKept:(NSString *)path {
-    for (NSString *kept in self.keptPaths) if ([path isEqualToString:kept] || [path hasPrefix:[kept stringByAppendingString:@"/"]] || [kept hasPrefix:[path stringByAppendingString:@"/"]]) return YES;
-    return NO;
-}
+- (BOOL)isKept:(NSString *)path { return CleanupPathIsKept(path, self.keptPaths); }
+- (NSDictionary *)overviewSnapshot { return CleanupOverviewSnapshot(self.items, self.keptPaths, [NSUserDefaults.standardUserDefaults arrayForKey:@"cleanupHistory"] ?: @[], self.didScan, self.busy); }
+- (void)publishOverview { if (self.overviewDidChange) self.overviewDidChange([self overviewSnapshot]); }
 - (void)selectSafe:(id)sender { (void)sender; if (self.busy) return; [self.selectedPaths removeAllObjects]; for (NSDictionary *item in self.items) if ([self item:item matchesCategory:8]) [self.selectedPaths addObject:item[@"path"]]; [self updateSelection]; [self.table reloadData]; }
 - (void)clearSelection:(id)sender { (void)sender; [self.selectedPaths removeAllObjects]; [self updateSelection]; [self.table reloadData]; }
 - (void)selectCategory:(NSButton *)sender { self.filterIndex = sender.tag; [self applyFilter:nil]; }
@@ -477,7 +500,7 @@ static void findProjectArtifacts(NSString *root, void (^add)(NSDictionary *), BO
     self.emptyLabel.stringValue = filter == 6 ? L(@"No project artifacts found. Choose Scan projects… to inspect another folder.", @"Nessun file di progetto trovato. Usa Analizza progetti… per scegliere un'altra cartella.") : L(@"No items in this category.", @"Nessun elemento in questa categoria.");
     [self.table reloadData];
     self.status.stringValue = [NSString stringWithFormat:L(@"%lu items shown  •  ≈ indicates incomplete size  •  Review every item", @"%lu elementi mostrati  •  ≈ indica dimensione incompleta  •  Verifica ogni elemento"), (unsigned long)self.visibleItems.count];
-    [self updateSelection];
+    [self updateSelection]; [self publishOverview];
 }
 - (void)toggleItemProtection:(CleanupPathButton *)sender {
     NSString *path = sender.itemPath; if (!path.length) return;
