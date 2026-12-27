@@ -20,11 +20,13 @@ ddscan: Scanner.mm
 
 test: ddscan
 	./ddscan --threads 4 .
+	$(CXX) $(CXXFLAGS) Tests/CleanupRulesTests.mm $(APP_FRAMEWORKS) -o /private/tmp/diskmap-cleanup-tests
+	/private/tmp/diskmap-cleanup-tests
 
-ui: ddscan UI.mm UpdateController.mm UpdateController.h Info.plist Version.plist icon-concepts/diskmap-platter.png splash-concepts/diskmap-splash.png Assets.xcassets/AppIcon.appiconset/Contents.json
+ui: ddscan UI.mm CleanController.mm CleanController.h UpdateController.mm UpdateController.h Info.plist Version.plist icon-concepts/diskmap-platter.png splash-concepts/diskmap-splash.png Assets.xcassets/AppIcon.appiconset/Contents.json
 	rm -rf "DiskMap.app"
 	mkdir -p "DiskMap.app/Contents/MacOS" "DiskMap.app/Contents/Resources"
-	$(CXX) $(CXXFLAGS) UI.mm UpdateController.mm $(APP_FRAMEWORKS) -o "DiskMap.app/Contents/MacOS/DiskMap"
+	$(CXX) $(CXXFLAGS) UI.mm CleanController.mm UpdateController.mm $(APP_FRAMEWORKS) -o "DiskMap.app/Contents/MacOS/DiskMap"
 	cp ddscan "DiskMap.app/Contents/Resources/ddscan"
 	cp Version.plist "DiskMap.app/Contents/Resources/Version.plist"
 	cp splash-concepts/diskmap-splash.png "DiskMap.app/Contents/Resources/DiskMapSplash.png"

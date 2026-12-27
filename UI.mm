@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "UpdateController.h"
+#import "CleanController.h"
 #include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
@@ -18,6 +19,32 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     return [NSColor colorWithHue:DiskMapPalette[index % 7]
                       saturation:0.78 brightness:0.96 alpha:1];
 }
+
+@interface DiskMapSidebarButton : NSButton
+@property(copy) NSString *symbolName;
+@property(assign) BOOL active;
+@end
+
+@implementation DiskMapSidebarButton
+- (void)setActive:(BOOL)active { _active = active; [self setNeedsDisplay:YES]; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (self.active || self.highlighted) {
+        NSBezierPath *background = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:8 yRadius:8];
+        [(self.active ? [NSColor colorWithRed:0.105 green:0.145 blue:0.165 alpha:1] : [NSColor colorWithWhite:0.16 alpha:1]) setFill]; [background fill];
+        if (self.active) { [[NSColor colorWithRed:0.10 green:0.40 blue:0.34 alpha:1] setStroke]; background.lineWidth = 1; [background stroke]; }
+    }
+    NSColor *iconColor = self.active ? [NSColor colorWithRed:0.12 green:0.83 blue:0.65 alpha:1] : [NSColor colorWithRed:0.57 green:0.63 blue:0.69 alpha:1];
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:self.symbolName accessibilityDescription:self.title];
+    NSImageSymbolConfiguration *size = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightSemibold];
+    NSImageSymbolConfiguration *color = [NSImageSymbolConfiguration configurationWithHierarchicalColor:iconColor];
+    NSImage *image = [symbol imageWithSymbolConfiguration:[size configurationByApplyingConfiguration:color]];
+    [image drawInRect:NSMakeRect(12, floor((NSHeight(self.bounds)-16)/2), 16, 16)];
+    NSDictionary *attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold], NSForegroundColorAttributeName:self.active ? [NSColor colorWithWhite:0.97 alpha:1] : [NSColor colorWithRed:0.68 green:0.71 blue:0.75 alpha:1]};
+    NSSize textSize = [self.title sizeWithAttributes:attributes];
+    [self.title drawAtPoint:NSMakePoint(39, floor((NSHeight(self.bounds)-textSize.height)/2)) withAttributes:attributes];
+}
+@end
 
 @interface HoverTableView : NSTableView
 @property(assign) BOOL hoverSuppressed;
@@ -594,6 +621,11 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @property(strong) UpdateController *updateController;
+@property(strong) CleanController *cleanController;
+@property(strong) NSView *mapPage;
+@property(strong) NSView *cleanPage;
+@property(strong) NSArray<NSButton *> *navigationButtons;
+@property NSInteger selectedSection;
 @property(strong) NSWindow *window;
 @property(strong) NSWindow *splashWindow;
 @property(strong) NSTextField *pathLabel;
@@ -753,10 +785,19 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     NSMenuItem *scan = [fileMenu addItemWithTitle:@"Scan"
                                            action:@selector(scan:) keyEquivalent:@"r"];
     scan.target = self;
+    BOOL italian = [[NSLocale preferredLanguages].firstObject hasPrefix:@"it"];
+    NSMenuItem *clean = [fileMenu addItemWithTitle:italian ? @"Pulizia e versioni Flutter…" : @"Cleanup and Flutter Versions…" action:@selector(showCleaner:) keyEquivalent:@"" ];
+    clean.target = self;
     [fileMenu addItem:NSMenuItem.separatorItem];
     [fileMenu addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     fileItem.submenu = fileMenu;
     [mainMenu addItem:fileItem];
+
+    NSMenuItem *cleanupItem = [[NSMenuItem alloc] initWithTitle:italian ? @"Pulizia" : @"Cleanup" action:nil keyEquivalent:@""];
+    NSMenu *cleanupMenu = [[NSMenu alloc] initWithTitle:cleanupItem.title];
+    NSArray *cleanupTitles = italian ? @[@"Analizza", @"Analizza progetti…", @"Cronologia", @"Seleziona sicuri", @"Deseleziona"] : @[@"Scan", @"Scan Projects…", @"History", @"Select Safe", @"Clear Selection"];
+    for (NSInteger i = 0; i < (NSInteger)cleanupTitles.count; i++) { NSMenuItem *item = [cleanupMenu addItemWithTitle:cleanupTitles[i] action:@selector(cleanupMenuAction:) keyEquivalent:@""]; item.tag = i; item.target = self; }
+    cleanupItem.submenu = cleanupMenu; [mainMenu addItem:cleanupItem];
 
     NSMenuItem *editItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
@@ -890,7 +931,7 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
             context.duration = animated ? 0.18 : 0;
             for (NSView *view in self.resultViews) view.animator.alphaValue = 1;
         } completionHandler:nil];
-        self.window.minSize = NSMakeSize(680, 440);
+        self.window.minSize = NSMakeSize(850, 500);
     };
 
     if (!animated) {
@@ -914,10 +955,10 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     self.forwardHistory = [NSMutableArray array];
     self.missingPaths = [NSMutableSet set];
     NSRect visibleFrame = NSScreen.mainScreen.visibleFrame;
-    CGFloat initialWidth = MIN(820.0, floor(NSWidth(visibleFrame) * 0.68));
-    CGFloat initialHeight = MIN(560.0, floor(NSHeight(visibleFrame) * 0.70));
-    CGFloat compactHeight = 160.0;
-    initialWidth = MAX(680.0, initialWidth);
+    CGFloat initialWidth = MIN(1080.0, floor(NSWidth(visibleFrame) * 0.90));
+    CGFloat initialHeight = MIN(680.0, floor(NSHeight(visibleFrame) * 0.85));
+    CGFloat compactHeight = initialHeight;
+    initialWidth = MAX(850.0, initialWidth);
     initialHeight = MAX(440.0, initialHeight);
     self.expandedContentHeight = initialHeight;
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, initialWidth, compactHeight)
@@ -933,11 +974,36 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     self.window.movableByWindowBackground = YES;
     self.window.restorable = NO;
     self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    self.window.minSize = NSMakeSize(680, compactHeight);
+    self.window.minSize = NSMakeSize(850, 500);
     self.window.maxSize = visibleFrame.size;
     [self.window center];
 
-    NSView *content = self.window.contentView;
+    NSView *root = self.window.contentView;
+    root.wantsLayer = YES; root.layer.backgroundColor = [NSColor colorWithRed:0.045 green:0.052 blue:0.068 alpha:1].CGColor;
+    NSView *navigation = [NSView new]; navigation.translatesAutoresizingMaskIntoConstraints = NO;
+    navigation.wantsLayer = YES; navigation.layer.backgroundColor = [NSColor colorWithRed:0.045 green:0.052 blue:0.068 alpha:1].CGColor;
+    [root addSubview:navigation];
+    NSView *content = [NSView new]; self.mapPage = content; content.translatesAutoresizingMaskIntoConstraints = NO; [root addSubview:content];
+    self.cleanController = [CleanController new]; self.cleanPage = [self.cleanController embeddedView]; self.cleanPage.translatesAutoresizingMaskIntoConstraints = NO;
+    self.cleanPage.wantsLayer = YES; self.cleanPage.layer.backgroundColor = [NSColor colorWithRed:0.105 green:0.115 blue:0.135 alpha:1].CGColor;
+    [root addSubview:self.cleanPage]; self.cleanPage.hidden = YES;
+    BOOL italian = [[NSLocale preferredLanguages].firstObject hasPrefix:@"it"];
+    NSTextField *brand = [NSTextField labelWithString:@"Disk Map"]; brand.font = [NSFont systemFontOfSize:20 weight:NSFontWeightBold]; brand.translatesAutoresizingMaskIntoConstraints = NO; [navigation addSubview:brand];
+    NSArray *titles = italian ? @[@"Mappa disco", @"Pulizia", @"Flutter / FVM", @"Protetti"] : @[@"Disk map", @"Cleanup", @"Flutter / FVM", @"Protected"];
+    NSArray *symbols = @[@"chart.pie", @"sparkles", @"chevron.left.forwardslash.chevron.right", @"shield.lefthalf.filled"];
+    NSMutableArray *navButtons = [NSMutableArray array]; NSButton *previous = nil;
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        DiskMapSidebarButton *button = [DiskMapSidebarButton new]; button.title = titles[i]; button.symbolName = symbols[i]; button.target = self; button.action = @selector(selectSection:); button.tag = i; button.bordered = NO; button.translatesAutoresizingMaskIntoConstraints = NO; [navigation addSubview:button]; [navButtons addObject:button];
+        [NSLayoutConstraint activateConstraints:@[[button.leadingAnchor constraintEqualToAnchor:navigation.leadingAnchor constant:10], [button.trailingAnchor constraintEqualToAnchor:navigation.trailingAnchor constant:-10], [button.heightAnchor constraintEqualToConstant:34], [button.topAnchor constraintEqualToAnchor:previous ? previous.bottomAnchor : brand.bottomAnchor constant:previous ? 5 : 24]]]; previous = button;
+    }
+    self.navigationButtons = navButtons;
+    [NSLayoutConstraint activateConstraints:@[
+        [navigation.leadingAnchor constraintEqualToAnchor:root.leadingAnchor], [navigation.topAnchor constraintEqualToAnchor:root.topAnchor], [navigation.bottomAnchor constraintEqualToAnchor:root.bottomAnchor], [navigation.widthAnchor constraintEqualToConstant:180],
+        [brand.leadingAnchor constraintEqualToAnchor:navigation.leadingAnchor constant:18], [brand.topAnchor constraintEqualToAnchor:navigation.topAnchor constant:56],
+        [content.leadingAnchor constraintEqualToAnchor:navigation.trailingAnchor], [content.trailingAnchor constraintEqualToAnchor:root.trailingAnchor], [content.topAnchor constraintEqualToAnchor:root.topAnchor], [content.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [self.cleanPage.leadingAnchor constraintEqualToAnchor:content.leadingAnchor], [self.cleanPage.trailingAnchor constraintEqualToAnchor:content.trailingAnchor], [self.cleanPage.topAnchor constraintEqualToAnchor:content.topAnchor constant:28], [self.cleanPage.bottomAnchor constraintEqualToAnchor:content.bottomAnchor]
+    ]];
+    ((DiskMapSidebarButton *)self.navigationButtons.firstObject).active = YES;
     content.wantsLayer = YES;
     content.layer.backgroundColor = [NSColor colorWithRed:0.105 green:0.115 blue:0.135 alpha:1].CGColor;
 
@@ -1215,6 +1281,26 @@ static NSColor *DiskMapRootColor(NSDictionary *item, NSInteger index) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self.updateController checkForUpdates:NO];
     });
+}
+
+- (void)showCleaner:(id)sender { (void)sender; [self selectSection:self.navigationButtons[1]]; }
+
+- (void)selectSection:(NSButton *)sender { [self selectSection:sender startScan:YES]; }
+- (void)selectSection:(NSButton *)sender startScan:(BOOL)startScan {
+    NSInteger section = sender.tag; self.selectedSection = section; self.mapPage.hidden = section != 0; self.cleanPage.hidden = section == 0;
+    for (DiskMapSidebarButton *button in self.navigationButtons) button.active = button == sender;
+    if (section != 0) [self.cleanController showSection:section == 2 ? 1 : (section == 3 ? 3 : 0) startScan:startScan];
+}
+- (void)cleanupMenuAction:(NSMenuItem *)sender {
+    // Keep the current category and search selection when already in Cleanup.
+    if (self.selectedSection != 1) [self selectSection:self.navigationButtons[1] startScan:NO];
+    switch (sender.tag) {
+        case 0: [self.cleanController scan:sender]; break;
+        case 1: [self.cleanController scanProjects:sender]; break;
+        case 2: [self.cleanController showHistory:sender]; break;
+        case 3: [self.cleanController selectSafe:sender]; break;
+        case 4: [self.cleanController clearSelection:sender]; break;
+    }
 }
 
 - (void)chooseFolder:(id)sender {

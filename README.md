@@ -144,3 +144,66 @@ attribution is experimental because macOS does not publish the observed APFS
 ### Updates
 
 Disk Map checks for updates at startup. You can also choose **Disk Map → Check for Updates…**. If a compatible version is available, you can download and install it. The app shows download progress, verifies the archive and developer signature, then closes, replaces itself, and reopens. The application folder must be writable.
+
+### Cleanup and Flutter versions
+
+Use the **Cleanup** section in the left sidebar (or **File → Cleanup and Flutter Versions…**) to list
+individual user cache and log entries, Xcode DerivedData and archives, and FVM
+SDK directories. Select one or more rows to reveal them in Finder or explicitly
+move them to the Trash. Nothing is selected or removed automatically. Sizes are
+estimates of allocated blocks; ≈ indicates an incomplete traversal. Running
+apps can recreate caches, and Xcode archives can contain valuable releases.
+
+FVM discovery checks `~/fvm/versions`, `~/.fvm/versions`, and an absolute
+`FVM_CACHE_PATH/versions` passed to the app's environment. macOS apps launched
+from Finder may not inherit shell environment variables. SDK usage by projects
+is not determined, so verify dependencies before removing a version. The panel
+supports Italian and English according to macOS preferred languages; the rest of
+the existing app is not yet fully localized.
+
+The cleanup window offers filters, a persistent protected-path list, and a
+history of successful moves. Protected items cannot be moved from this window;
+removing the protection does not move anything. Downloads of at least 25 MiB and
+CoreSimulator device directories are listed for manual review. Simulator data
+can contain irreplaceable app data. History records moves to Trash, not actual
+space reclaimed; it does not track later restores or emptying of Trash.
+
+The Flutter / FVM filter shows discovered SDKs and identifies the global SDK
+when its cache has a `default` link. The window can invoke the installed FVM to
+set a selected SDK as global or install a version or channel. Installation
+requires network access and uses FVM's own configuration; setting a global SDK
+uses the cache containing the selected row. Project usage is not checked.
+FVM executable discovery covers common Homebrew, pub-cache and PATH locations.
+No FVM commands run automatically during discovery.
+
+This is not yet a complete Tare feature set: AI model auditing and app-leftover detection are not implemented. The existing radial scanner remains the disk visualization.
+
+The main window includes a sidebar for the disk map, cleanup, FVM versions and
+protected items. Cleanup can also inspect a chosen projects folder for
+`node_modules` alongside `package.json` and Flutter `build` directories
+alongside `pubspec.yaml`. These are suggestions, not a guarantee of safe
+removal. Results from a project scan are replaced by the next general scan.
+Recognized UTM, Parallels and VMware bundles in common user folders are listed
+for review; no attempt is made to determine whether a VM is in use or orphaned.
+
+Cleanup results are grouped by category in cards. Use the horizontal category buttons or
+search by name, category, or path; checked items remain selected when filters
+change. The footer shows the total selection, including items hidden by a
+filter. Each card can be revealed in Finder or protected individually. Results
+appear incrementally while the initial analysis continues.
+
+Project discovery inspects `~/Projects` during the general scan and recognizes
+Flutter `.dart_tool` and `build` directories beside `pubspec.yaml`, plus
+`node_modules` beside `package.json`. Choose **Cleanup → Scan Projects…** for another
+root. The review badge means the item needs a decision; rebuildable indicates
+that tools can regenerate it, not that removing it is risk-free.
+
+Cache results use advisory risk labels inspired by Tare. Known developer caches
+are grouped separately, Google caches are shown by product, and normal app
+cleanup candidates smaller than 10 MiB are omitted (downloads use 25 MiB). `.DS_Store` entries are excluded. FVM SDKs remain visible regardless of size, and incomplete measurements remain visible for review. Apple caches, caches associated with a
+running app, and incomplete measurements require review. Running-app matching
+uses the application names and bundle identifiers visible when a scan starts;
+it is a heuristic and may miss background processes or later changes. A safe
+label is not a guarantee that a cache contains nothing valuable. Items start
+unselected; **Select all safe** selects eligible items in every category, including those hidden by filters, replacing the previous selection, followed by the
+usual confirmation before moving them to Trash.
